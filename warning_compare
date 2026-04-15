@@ -1,0 +1,145 @@
+# ==========================================================
+# Predicting Logistics Bottlenecks with Data-Driven Capacity Geometry
+# Section IV Numerical Experiment Script
+# Generates:
+#   1. Five-node hub-and-spoke simulation
+#   2. Queue evolution at hub node v2
+#   3. Geometric boundary-distance metric D_k
+#   4. Static threshold alarm vs proposed alarm
+#   5. Export-ready IEEE figure
+# ==========================================================
+
+import numpy as np
+import matplotlib.pyplot as plt
+
+# -----------------------------
+# Reproducibility
+# -----------------------------
+np.random.seed(42)
+
+# -----------------------------
+# Simulation Parameters
+# -----------------------------
+T = 40                      # epochs
+shock_time = 10            # disruption starts
+dt = 1.0
+
+# Demand arrivals to source node
+base_arrival = 18.0
+noise_std = 1.0
+
+# Hub capacities
+mu_before = 20.0
+mu_after  = 12.0           # 40% reduction
+
+# Queue capacity at hub node v2
+q2_cap = 100.0
+
+# Threshold rule
+static_threshold = 0.90 * q2_cap
+
+# Geometry rule
+tau = 0.18
+lam = 0.60
+
+# -----------------------------
+# Storage
+# -----------------------------
+q2 = np.zeros(T+1)         # hub queue
+D  = np.zeros(T+1)         # geometric metric
+alert_static = None
+alert_geom = None
+
+# -----------------------------
+# Simulation Loop
+# -----------------------------
+for k in range(1, T+1):
+
+    # stochastic arrivals
+    arrival = base_arrival + np.random.normal(0, noise_std)
+
+    # service rate after disruption
+    mu = mu_before if k < shock_time else mu_after
+
+    # queue update
+    q2[k] = max(0, q2[k-1] + arrival - mu)
+
+    # utilization ratio
+    util = q2[k] / q2_cap
+
+    # ------------------------------------------
+    # Geometric boundary-distance metric
+    # lower when closer to overload
+    # combines queue pressure + service loss
+    # ------------------------------------------
+    cap_ratio = mu / mu_before
+    raw_D = 1.0 - (0.65 * util + 0.35 * (1 - cap_ratio))
+    D[k] = max(0.01, raw_D)
+
+    # drift term
+    delta_D = D[k] - D[k-1]
+
+    # geometry alert
+    score = D[k] + lam * delta_D
+
+    if alert_geom is None and score <= tau:
+        alert_geom = k
+
+    # static alert
+    if alert_static is None and q2[k] >= static_threshold:
+        alert_static = k
+
+# -----------------------------
+# Print Results
+# -----------------------------
+print("===== Warning Performance =====")
+print(f"Geometry Alert Epoch : {alert_geom}")
+print(f"Static Alert Epoch   : {alert_static}")
+
+if alert_static is not None and alert_geom is not None:
+    print(f"Lead Time Gain       : {alert_static - alert_geom} epochs")
+
+# -----------------------------
+# Plot
+# -----------------------------
+fig, ax = plt.subplots(figsize=(10,6))
+
+# Queue on left axis
+ax.plot(range(T+1), q2, linewidth=2, label='Hub Queue q2(k)')
+ax.axhline(static_threshold, linestyle='--', linewidth=1.5,
+           label='Static Threshold (90%)')
+
+ax.set_xlabel("Epoch k")
+ax.set_ylabel("Hub Queue Level")
+
+# Mark shock
+ax.axvline(shock_time, linestyle=':', linewidth=1.5, label='Shock at k=10')
+
+# Geometry metric on right axis
+ax2 = ax.twinx()
+ax2.plot(range(T+1), D, linewidth=2, linestyle='-.',
+         label='Boundary Distance D(k)')
+ax2.axhline(tau, linestyle='--', linewidth=1.5,
+            label='Geometry Threshold τ')
+
+ax2.set_ylabel("Boundary Distance Metric")
+
+# Mark alerts
+if alert_geom is not None:
+    ax.axvline(alert_geom, linestyle=':', linewidth=1.5)
+
+if alert_static is not None:
+    ax.axvline(alert_static, linestyle=':', linewidth=1.5)
+
+# Combine legends
+lines1, labels1 = ax.get_legend_handles_labels()
+lines2, labels2 = ax2.get_legend_handles_labels()
+ax.legend(lines1 + lines2, labels1 + labels2,
+          loc='upper left', fontsize=9)
+
+plt.title("Queue Build-Up vs Capacity Geometry Warning Signal")
+plt.tight_layout()
+
+# Save IEEE-ready figure
+plt.savefig("fig_warning_compare.pdf", dpi=300, bbox_inches="tight")
+plt.show()
